@@ -1,15 +1,19 @@
 # Virtualized Lab Portfolio — Windows Workstation & Linux Server
 
-**IT Infrastructure Lab 01** · Built by Toheeb Adigun Gbolahan · ✅ Verified end to end
+A two-VM VirtualBox lab design and configuration record for practising network segmentation, host hardening, and remote administration in an isolated environment.
 
-Build record of a fully functional two-VM environment in VirtualBox — static addressing on an isolated `192.168.1.0/24` segment, hardened with host firewalls and key-only SSH, and verified against every success criterion.
+> **Lab-only scope:** All systems and addresses described here belong to a private training environment. Do not apply these configurations to systems you do not own or have explicit permission to administer.
+>
+> **Evidence status:** This repository currently contains configuration documentation only. No screenshots, command output, or test logs are committed, so the checks below are verification targets rather than published proof of execution.
 
----
+## Objective
 
-## Lab Topology
+Document a small, defensible environment in which a Windows workstation and Ubuntu server can communicate over a host-only network while retaining separate NAT access for updates. The design minimises exposed services and uses key-based SSH and Network Level Authentication (NLA) for RDP.
 
-```
-                        Host OS — VirtualBox 7.x
+## Scope and Architecture
+
+```text
+                        Host OS — VirtualBox
                     vNIC 192.168.1.1 (management)
                                 │
                      vboxnet0 switch (host-only)
@@ -19,112 +23,80 @@ Build record of a fully functional two-VM environment in VirtualBox — static a
           WIN-WS01                        LNX-SRV01
         192.168.1.114                   192.168.1.150
      Windows 11 Pro · RDP          Ubuntu 22.04 · SSH
-     2 vCPU · 4 GB                  2 vCPU · 2 GB
+        2 vCPU · 4 GB                  2 vCPU · 2 GB
 ```
 
-- **2 VMs · 1 subnet** — host-only network, isolated from the LAN
-- Each VM also carries a **NAT adapter for outbound updates only** — no default gateway on the host-only interface, so `192.168.1.0/24` stays local to the lab
+| Component | Documented configuration |
+|---|---|
+| Virtualisation | VirtualBox; one Windows 11 Pro VM and one Ubuntu Server 22.04 LTS VM |
+| Lab network | Host-only `192.168.1.0/24`; static guest addresses; no gateway on the host-only interface |
+| Update path | A separate NAT adapter on each VM for outbound updates |
+| Remote access | RDP on Windows and SSH on Ubuntu, restricted to the lab subnet |
+| Out of scope | Physical LAN, Internet-facing services, production workloads, and third-party systems |
 
----
+## Tools
 
-## Task & Scope
+`VirtualBox` · `Windows 11` · `Ubuntu Server 22.04` · `Netplan` · `UFW` · `Windows Defender Firewall` · `SSH` · `RDP / NLA`
 
-> First assignment for a junior IT technician at a tech startup: stand up a fully functional virtualized lab with a Windows workstation and a Linux server on a secure network connecting them — and document the entire setup.
+## Methodology and Configuration Record
 
-**Success criteria:**
+1. **Create the virtual machines** with the resources shown in the topology.
+2. **Separate networking:** use host-only interfaces for lab traffic and NAT interfaces for outbound updates; do not configure a gateway on the host-only interfaces.
+3. **Assign static lab addresses:** `.114` for WIN-WS01 and `.150` for LNX-SRV01.
+4. **Apply host firewall policy:** default-deny inbound, then allow only the required remote-administration service from the lab subnet.
+5. **Harden administration:** use individual accounts, key-based SSH with password and root login disabled, and RDP with NLA.
+6. **Verify the design:** use the checklist below and retain the resulting output when the tests are performed.
 
-- [x] Both VMs register on `192.168.1.0/24` with static addresses
-- [x] Ping succeeds in both directions with 0% packet loss
-- [x] SSH from Windows into Linux using key authentication
-- [x] RDP from the host into Windows with NLA enforced
-- [x] Unsolicited inbound traffic denied on both VMs
+### Ubuntu Netplan Reference
 
----
-
-## Build Process
-
-| # | Step | Detail |
-|---|------|--------|
-| 1 | **Install the hypervisor** | VirtualBox 7.x with Extension Pack; VT-x/AMD-V enabled in firmware |
-| 2 | **Create both VMs** | WIN-WS01 (Windows 11 Pro) and LNX-SRV01 (Ubuntu Server 22.04 LTS), 2 VDI disks |
-| 3 | **Wire the network** | Host-only `vboxnet0`, DHCP off, static `.114` / `.150`; NAT adapter kept for updates |
-| 4 | **Harden both systems** | Firewalls deny inbound; RDP scoped to the subnet; SSH keys replace passwords (UFW + Defender) |
-| 5 | **Verify and document** | Ping, SSH, RDP, and isolation tests recorded; baseline snapshots taken |
-
-Baseline sized for a 16 GB host with both VMs running concurrently. Snapshots `WIN-WS01-BASE` and `LNX-SRV01-BASE` were taken after OS installation, before hardening.
-
----
-
-## Network Configuration
-
-**Linux — LNX-SRV01** `/etc/netplan/01-lab.yaml`
+The documented lab interface configuration for LNX-SRV01 is:
 
 ```yaml
-# NIC1 · NAT — outbound, DHCP
+# NAT interface: outbound access via DHCP
 enp0s3:
   dhcp4: true
-# NIC2 · host-only lab link
+# Host-only lab interface: no default gateway
 enp0s8:
   addresses:
     - 192.168.1.150/24
 ```
 
-```bash
-sudo netplan apply
-```
+Interface names must be checked on the actual VM before applying this reference. Applying Netplan is a privileged action and should be done only in the lab.
 
-No default gateway on the host-only interface — the segment stays local to the lab.
+### Security Controls
 
-**Windows — WIN-WS01** (PowerShell, elevated)
+**WIN-WS01**
 
-```powershell
-New-NetIPAddress `
-  -InterfaceAlias "Ethernet 2" `
-  -IPAddress 192.168.1.114 `
-  -PrefixLength 24
+- Windows Defender Firewall enabled with unsolicited inbound traffic blocked.
+- RDP restricted to `192.168.1.0/24` and protected by NLA.
+- Separate standard and administrative accounts; automatic updates enabled.
 
-# allow ping from the lab subnet
-New-NetFirewallRule -DisplayName "Lab ICMP" ...
-```
+**LNX-SRV01**
 
----
+- UFW default-deny inbound; SSH permitted only from `192.168.1.0/24`.
+- SSH keys required; password authentication and direct root login disabled.
+- sudo-based administration and unattended security updates.
 
-## Security Hardening
+## Verification Checklist
 
-Smallest working exposure — both host firewalls deny inbound by default.
+These checks require saved output before they can be treated as completed evidence:
 
-**Windows — WIN-WS01**
-- Defender Firewall on for all profiles — inbound blocked by default
-- RDP `:3389` scoped to `192.168.1.0/24`, Network Level Authentication required
-- Daily work under a standard user; separate admin account
-- Automatic updates enabled
+- [ ] Confirm both guest addresses and routes on `192.168.1.0/24`.
+- [ ] Confirm bidirectional ICMP connectivity between the two guests.
+- [ ] Confirm SSH key authentication from WIN-WS01 to LNX-SRV01 and rejection of password authentication.
+- [ ] Confirm host-to-Windows RDP with NLA.
+- [ ] Confirm that unsolicited inbound connections are denied and only documented services are reachable.
+- [ ] Confirm that the host-only interfaces have no unintended route outside the lab.
 
-**Linux — LNX-SRV01**
-- UFW default deny incoming — only TCP `:22` from `192.168.1.0/24`
-- SSH key-only; password authentication and root login disabled
-- sudo-only administration, no shared accounts
-- `unattended-upgrades` installs security patches
+## Design Lessons
 
-Any new service starts closed until explicitly opened.
+- Separating host-only and NAT interfaces provides lab connectivity without making the host-only subnet a route to the physical LAN.
+- Default-deny firewall policy makes each permitted service an explicit, reviewable decision.
+- Configuration documentation is not execution evidence; retaining sanitised command output and screenshots is necessary to substantiate test results.
 
----
+## Next Steps
 
-## Verification & Deliverables
-
-Every success criterion was tested and recorded in the final verification run on the documented baseline:
-
-- ✅ **Live demo** — boot both VMs; ping, SSH, and RDP all working
-- ✅ **Network topology diagram** — see Lab Topology above
-- ✅ **Configuration documentation** — specs, static addressing, firewall policy
-
-**Next steps:** snapshot both VMs as rollback points → add a pfSense firewall VM between lab and NAT → centralize logs on LNX-SRV01 (first step toward a full SOC monitoring lab with Wazuh).
-
----
-
-## Skills Demonstrated
-
-`VirtualBox` `Windows 11` `Ubuntu Server 22.04` `Static IP addressing` `Netplan` `PowerShell` `UFW` `Windows Defender Firewall` `SSH key authentication` `RDP / NLA` `Network isolation` `Documentation`
-
----
-
-📫 **Toheeb Adigun Gbolahan** — teegoldkbs97@gmail.com · [LinkedIn](https://www.linkedin.com/in/toheeb-adigun-a57864380) · Aspiring SOC Analyst
+- Add dated, sanitised configuration and verification output for each completed check.
+- Add screenshots only after capturing them, with a short caption stating what each image demonstrates.
+- Consider a pfSense firewall VM and centralised logging as separate, documented extensions.
+- Build the Wazuh monitoring lab only after this baseline has been verified.
